@@ -528,6 +528,12 @@ impl PlatformWindow for CrossWindow {
         self.window().focus_window();
     }
 
+    #[cfg(target_os = "macos")]
+    fn play_system_bell(&self) {
+        // The platform window is owned by AppKit's main thread.
+        unsafe { objc2_app_kit::NSBeep() };
+    }
+
     fn is_active(&self) -> bool {
         self.window().has_focus()
     }

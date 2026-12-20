@@ -405,6 +405,7 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     ) -> Option<oneshot::Receiver<usize>>;
     fn activate(&self);
     fn is_active(&self) -> bool;
+    fn play_system_bell(&self) {}
     /// Whether the window is minimized (iconified). A minimized window shows
     /// nothing: whatever draws into it may stop.
     fn is_minimized(&self) -> bool {
