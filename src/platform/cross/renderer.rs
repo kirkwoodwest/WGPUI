@@ -2833,6 +2833,7 @@ impl WgpuRenderer {
             color_space: wgpu::SurfaceColorSpace::Auto,
             view_formats: vec![],
             desired_maximum_frame_latency: context.desired_maximum_frame_latency,
+            present_scaling: context.present_scaling,
         };
 
         let atlas_sampler = context.device.create_sampler(&wgpu::SamplerDescriptor {
@@ -3091,7 +3092,19 @@ impl WgpuRenderer {
         }
         match texture {
             CurrentSurfaceTexture::Success(texture)
-            | CurrentSurfaceTexture::Suboptimal(texture) => return Some(texture),
+            | CurrentSurfaceTexture::Suboptimal(texture) => {
+                let extent = texture.texture.size();
+                if extent.width != self.surface_configuration.width
+                    || extent.height != self.surface_configuration.height
+                {
+                    log::trace!("Skipping stale surface image {extent:?} after resize");
+                    drop(texture);
+                    self.needs_full_redraw = true;
+                    self.reconfigure_surface();
+                    return None;
+                }
+                return Some(texture);
+            }
             CurrentSurfaceTexture::Outdated => {
                 self.needs_full_redraw = true;
                 self.reconfigure_surface();

@@ -103,7 +103,7 @@ wasm-bindgen-futures = { version = "0.4", optional = true }
 [target.'cfg(target_family = "wasm")'.dependencies]
 getrandom = { version = "0.4", features = ["wasm_js"] }
 winit = "0.30.12"
-wgpu = { version = "30", default-features = false, features = [
+wgpu = { git = "https://github.com/kirkwoodwest/wgpu", rev = "03530dbf2a1a7a7ccf2c0748496e5baffd07df57", default-features = false, features = [
     "web",
     "webgpu",
     "wgsl",
@@ -123,7 +123,7 @@ web-time = "1.0"
 clipboard-rs = { version = "0.3.5", default-features = false, features = ["image", "wayland"] }
 device_query = "2.1"
 winit = "0.30.12"
-wgpu = { version = "30", default-features = false, features = [
+wgpu = { git = "https://github.com/kirkwoodwest/wgpu", rev = "03530dbf2a1a7a7ccf2c0748496e5baffd07df57", default-features = false, features = [
     "web",
     "webgpu",
     "dx12",
@@ -436,3 +436,9 @@ required-features = ["test-support"]
 [[example]]
 name = "accessible_button"
 path = "examples/learn/accessible_button.rs"
+
+[patch.crates-io]
+wgpu = { git = "https://github.com/kirkwoodwest/wgpu", rev = "03530dbf2a1a7a7ccf2c0748496e5baffd07df57" }
+wgpu-core = { git = "https://github.com/kirkwoodwest/wgpu", rev = "03530dbf2a1a7a7ccf2c0748496e5baffd07df57" }
+wgpu-hal = { git = "https://github.com/kirkwoodwest/wgpu", rev = "03530dbf2a1a7a7ccf2c0748496e5baffd07df57" }
+wgpu-types = { git = "https://github.com/kirkwoodwest/wgpu", rev = "03530dbf2a1a7a7ccf2c0748496e5baffd07df57" }

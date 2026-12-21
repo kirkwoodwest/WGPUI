@@ -166,6 +166,7 @@ const HEIGHT: u32 = 192;
 fn headless_harness() -> Option<PixelHarness> {
     let context = Arc::new(WgpuContext::new(&WgpuOptions::default()).ok()?);
     let surface_configuration = wgpu::SurfaceConfiguration {
+        present_scaling: wgpu::SurfacePresentScaling::Auto,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         format: wgpu::TextureFormat::Rgba8Unorm,
         width: WIDTH,

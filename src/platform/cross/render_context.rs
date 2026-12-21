@@ -39,6 +39,11 @@ pub struct WgpuOptions {
     /// Maximum number of frames the GPU can queue ahead before blocking.
     /// Higher values improve throughput at the cost of input latency.
     pub desired_maximum_frame_latency: u32,
+    /// Best-effort scaling during surface resize. Defaults to backend behavior.
+    /// One-to-one preserves top-left pixels on supported DX12/Vulkan surfaces;
+    /// unsupported surfaces fall back, with details in wgpu trace logs.
+    /// See [`wgpu::SurfacePresentScaling`] for backend and transparency restrictions.
+    pub present_scaling: wgpu::SurfacePresentScaling,
     /// Restrict adapter enumeration to the selected graphics backend.
     pub backends: wgpu::Backends,
     /// Adapter power/performance policy.
@@ -61,6 +66,7 @@ impl Default for WgpuOptions {
             additional_features: wgpu::Features::empty(),
             optional_features: wgpu::Features::empty(),
             desired_maximum_frame_latency: 2,
+            present_scaling: wgpu::SurfacePresentScaling::Auto,
             backends: wgpu::Backends::all(),
             power_preference: wgpu::PowerPreference::HighPerformance,
             hardware_ray_queries: false,
@@ -125,6 +131,7 @@ pub struct WgpuContext {
 
     /// Maximum number of frames the GPU can queue ahead before blocking.
     pub(crate) desired_maximum_frame_latency: u32,
+    pub(crate) present_scaling: wgpu::SurfacePresentScaling,
 
     /// Guards swapchain reconfiguration against concurrent queue submission.
     ///
@@ -207,6 +214,7 @@ impl WgpuContext {
                             device,
                             queue,
                             options.desired_maximum_frame_latency,
+                            options.present_scaling,
                         );
                     }
                     Some(Err(error)) => {
@@ -353,6 +361,7 @@ impl WgpuContext {
                 device,
                 queue,
                 options.desired_maximum_frame_latency,
+                options.present_scaling,
             )
         } // end #[cfg(not(target_family = "wasm"))]
     }
@@ -418,6 +427,7 @@ impl WgpuContext {
             device,
             queue,
             options.desired_maximum_frame_latency,
+            options.present_scaling,
         )
     }
 
@@ -429,6 +439,7 @@ impl WgpuContext {
         device: wgpu::Device,
         queue: wgpu::Queue,
         desired_maximum_frame_latency: u32,
+        present_scaling: wgpu::SurfacePresentScaling,
     ) -> anyhow::Result<Self> {
         let device_lost = watch_device_loss(&device);
 
@@ -527,6 +538,7 @@ impl WgpuContext {
             uploaded_scene: AtomicU64::new(0),
             surface_registry: Arc::new(SurfaceRegistry::new()),
             desired_maximum_frame_latency,
+            present_scaling,
             gpu_submit_lock: Arc::new(parking_lot::RwLock::new(())),
             device_lost,
         })
