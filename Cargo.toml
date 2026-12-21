@@ -441,6 +441,7 @@ name = "accessible_button"
 path = "examples/learn/accessible_button.rs"
 
 [patch.crates-io]
+xattr = { path = "vendor/xattr" }
 wgpu = { git = "https://github.com/kirkwoodwest/wgpu", rev = "03530dbf2a1a7a7ccf2c0748496e5baffd07df57" }
 wgpu-core = { git = "https://github.com/kirkwoodwest/wgpu", rev = "03530dbf2a1a7a7ccf2c0748496e5baffd07df57" }
 wgpu-hal = { git = "https://github.com/kirkwoodwest/wgpu", rev = "03530dbf2a1a7a7ccf2c0748496e5baffd07df57" }
