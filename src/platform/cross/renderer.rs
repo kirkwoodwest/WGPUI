@@ -2339,7 +2339,8 @@ fn create_filter_group_textures(
                 dimension: wgpu::TextureDimension::D2,
                 format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
             });
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -4182,13 +4183,18 @@ impl WgpuRenderer {
             let flamegraph_main_pass =
                 self.reserve_gpu_timestamps(crate::SpanName::Static("main"), crate::GpuPassKind::Main);
 
+            let main_texture = self
+                .persistent_framebuffer
+                .as_ref()
+                .expect("persistent framebuffer must exist");
+            let main_view = self
+                .persistent_framebuffer_view
+                .as_ref()
+                .expect("persistent framebuffer view must exist");
             let mut pass = command_encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("main"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: self
-                        .persistent_framebuffer_view
-                        .as_ref()
-                        .expect("persistent framebuffer view must exist"),
+                    view: main_view,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                         store: wgpu::StoreOp::Store,
@@ -4698,22 +4704,23 @@ impl WgpuRenderer {
                         // End the current render pass to copy texture
                         drop(pass);
 
-                        // Copy surface texture to backdrop_blur_texture for sampling
-                        if let Some(ref blur_texture) = self.backdrop_blur_texture {
-                            // Use actual surface texture size (may differ from configured size)
-                            let surface_size = frame_texture.size();
-
-                            // Only copy if sizes match (otherwise skip to avoid validation error)
-                            if surface_size.width == blur_texture.width()
-                                && surface_size.height == blur_texture.height()
-                            {
-                                command_encoder.copy_texture_to_texture(
-                                    frame_texture.as_image_copy(),
-                                    blur_texture.as_image_copy(),
-                                    surface_size,
-                                );
-                            }
-                        }
+                        // Capture the pixels already painted into the current target. The
+                        // acquired surface only receives the completed framebuffer at present.
+                        let (target_texture, target_view) = filter_stack
+                            .iter()
+                            .rev()
+                            .find_map(|(_, depth)| *depth)
+                            .map(|depth| (&self.group_textures[depth], &self.group_views[depth]))
+                            .unwrap_or((main_texture, main_view));
+                        let blur_texture = self
+                            .backdrop_blur_texture
+                            .as_ref()
+                            .expect("backdrop capture texture must exist");
+                        command_encoder.copy_texture_to_texture(
+                            target_texture.as_image_copy(),
+                            blur_texture.as_image_copy(),
+                            target_texture.size(),
+                        );
 
                         // Begin new render pass with Load to preserve existing content
                         #[cfg(feature = "flamegraph")]
@@ -4724,8 +4731,7 @@ impl WgpuRenderer {
                         pass = command_encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                             label: Some("main_resumed"),
                             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                                view: &frame_texture
-                                    .create_view(&wgpu::TextureViewDescriptor::default()),
+                                view: target_view,
                                 ops: wgpu::Operations {
                                     load: wgpu::LoadOp::Load,
                                     store: wgpu::StoreOp::Store,
@@ -4834,11 +4840,9 @@ impl WgpuRenderer {
                             // `group_textures[depth]`.
                             drop(pass);
 
-                            let surface_view = frame_texture
-                                .create_view(&wgpu::TextureViewDescriptor::default());
-                            let parent_view: &wgpu::TextureView = match filter_stack.last() {
+                            let parent_view = match filter_stack.last() {
                                 Some((_, Some(parent_depth))) => &self.group_views[*parent_depth],
-                                _ => &surface_view,
+                                _ => main_view,
                             };
 
                             #[cfg(feature = "flamegraph")]
