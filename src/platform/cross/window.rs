@@ -40,8 +40,6 @@ pub(crate) struct CrossWindowInner {
     pub(crate) wgpu_context: RefCell<Arc<WgpuContext>>,
     pub(crate) sprite_atlas: Arc<WgpuAtlas>,
     pub(crate) event_loop_proxy: EventLoopProxy<CrossEvent>,
-    #[cfg(target_os = "macos")]
-    foreground_executor: crate::ForegroundExecutor,
     pub(crate) state: CrossWindowState,
     /// Threaded compositor: the next draw bypasses cached views, as the
     /// inline driver's `needs_full_redraw` makes it after a resize. Cleared
@@ -123,7 +121,6 @@ impl CrossWindow {
         wgpu_context: Arc<WgpuContext>,
         event_loop_proxy: EventLoopProxy<CrossEvent>,
         compositor: Compositor,
-        #[cfg(target_os = "macos")] foreground_executor: crate::ForegroundExecutor,
     ) -> Self {
         let compositor_key = compositor.new_key();
         Self(Arc::new(CrossWindowInner {
@@ -137,15 +134,26 @@ impl CrossWindow {
             compositor_key,
             sprite_atlas: Arc::new(WgpuAtlas::new(wgpu_context.clone())),
             event_loop_proxy,
-            #[cfg(target_os = "macos")]
-            foreground_executor,
             state: CrossWindowState::default(),
             force_next_draw: Cell::new(false),
         }))
     }
 
     #[cfg(target_os = "macos")]
-    fn perform_macos_titlebar_double_click(&self) {
+    fn defer_window_action(&self, action: fn(&winit::window::Window)) {
+        // AppKit runs zoom synchronously. The foreground executor drains inside
+        // winit's event handler, where nested resize events queue and redraws
+        // are skipped. Return to the main queue before starting the animation.
+        let window = Arc::downgrade(self.window());
+        dispatch2::DispatchQueue::main().exec_async(move || {
+            if let Some(window) = window.upgrade() {
+                action(&window);
+            }
+        });
+    }
+
+    #[cfg(target_os = "macos")]
+    fn perform_macos_titlebar_double_click(window: &winit::window::Window) {
         use objc2::{
             msg_send,
             runtime::{AnyObject, NSObjectProtocol},
@@ -156,10 +164,10 @@ impl CrossWindow {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         use winit::platform::macos::WindowExtMacOS;
 
-        if self.is_fullscreen() || self.window().simple_fullscreen() {
+        if window.fullscreen().is_some() || window.simple_fullscreen() {
             return;
         }
-        let Ok(handle) = self.window_handle() else {
+        let Ok(handle) = window.window_handle() else {
             return;
         };
         let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
@@ -734,6 +742,9 @@ impl PlatformWindow for CrossWindow {
         if super::platform::quiet_windows() {
             return;
         }
+        #[cfg(target_os = "macos")]
+        self.defer_window_action(|window| window.set_maximized(!window.is_maximized()));
+        #[cfg(not(target_os = "macos"))]
         self.window().set_maximized(!self.window().is_maximized());
     }
 
@@ -748,17 +759,7 @@ impl PlatformWindow for CrossWindow {
             return;
         }
 
-        // AppKit can send window events during the action. Run it after the input callback
-        // has returned, and do not keep the window alive just to perform the action.
-        let window = Arc::downgrade(&self.0);
-        self.0
-            .foreground_executor
-            .spawn(async move {
-                if let Some(window) = window.upgrade() {
-                    CrossWindow(window).perform_macos_titlebar_double_click();
-                }
-            })
-            .detach();
+        self.defer_window_action(Self::perform_macos_titlebar_double_click);
     }
 
     fn toggle_fullscreen(&self) {
