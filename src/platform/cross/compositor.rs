@@ -381,12 +381,14 @@ impl Compositor {
         }
     }
 
-    /// Whether the window may build a frame now: the compositor took the
-    /// last one (credit pacing, design 5.6). Asking and getting `false`
-    /// makes the compositor wake the window when it takes it.
+    /// Whether the window may build a frame now. Inline retries occluded
+    /// surfaces on its usual idle tick. Threaded wakes the window once it
+    /// takes the previous frame (credit pacing, design 5.6).
     pub(crate) fn frame_credit(&self, key: WindowKey) -> bool {
         match self {
-            Self::Inline(_) => true,
+            Self::Inline(_) => self
+                .with_target(key, |target| target.renderer().inline_frame_credit())
+                .unwrap_or(true),
             Self::Threaded(threaded) => threaded.frame_credit(key),
         }
     }

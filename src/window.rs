@@ -2250,10 +2250,9 @@ impl Window {
                 if (invalidator.is_dirty() || request_frame_options.force_render)
                     && !request_frame_options.frame_credit
                 {
-                    // Threaded compositor: the last frame is not taken yet.
-                    // Building another would only replace it; the window
-                    // stays dirty and the compositor wakes it on taking it.
-                    crate::render_stats::count("window: draw deferred (compositor has the last frame)");
+                    // Leave the redraw pending until the compositor can
+                    // take another frame or retry an occluded surface.
+                    crate::render_stats::count("window: draw deferred (no compositor credit)");
                 } else if invalidator.is_dirty() || request_frame_options.force_render {
                     #[cfg(feature = "flamegraph")]
                     crate::record_frame_pacing(true);

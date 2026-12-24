@@ -5,6 +5,7 @@ use collections::{FxHashMap, FxHashSet};
 use wgpu::util::DeviceExt;
 use wgpu::CurrentSurfaceTexture;
 
+use crate::time_ext::{Duration, Instant};
 use crate::{
     AtlasTextureId, AtlasTile, BackdropFilter, DevicePixels, FilterBoundary, GpuSpecs,
     GradientStop, LayerKey, LinearColorStop, MonochromeSprite, Pixels, PlatformAtlas,
@@ -2348,6 +2349,25 @@ fn create_filter_group_textures(
         .unzip()
 }
 
+const OCCLUDED_SURFACE_RETRY_INTERVAL: Duration = Duration::from_millis(100);
+
+#[derive(Default)]
+struct SurfaceOcclusionRetry(Option<Instant>);
+
+impl SurfaceOcclusionRetry {
+    fn defer(&mut self, now: Instant) {
+        self.0 = Some(now + OCCLUDED_SURFACE_RETRY_INTERVAL);
+    }
+
+    fn ready(&self, now: Instant) -> bool {
+        self.0.is_none_or(|retry_at| now >= retry_at)
+    }
+
+    fn clear(&mut self) -> bool {
+        self.0.take().is_some()
+    }
+}
+
 pub struct WgpuRenderer {
     context: Arc<WgpuContext>,
     surface: Option<wgpu::Surface<'static>>,
@@ -2355,6 +2375,7 @@ pub struct WgpuRenderer {
     /// See [`Self::set_recreates_lost_surface`].
     recreates_lost_surface: bool,
     needs_full_redraw: bool,
+    surface_occlusion_retry: SurfaceOcclusionRetry,
     headless_target: Option<wgpu::Texture>,
     surface_configuration: wgpu::SurfaceConfiguration,
     /// The present mode chosen at startup (vsync `Fifo` unless overridden by env).
@@ -2941,6 +2962,7 @@ impl WgpuRenderer {
             window: None,
             recreates_lost_surface: true,
             needs_full_redraw: true,
+            surface_occlusion_retry: SurfaceOcclusionRetry::default(),
             headless_target: None,
             surface_configuration,
             default_present_mode: present_mode,
@@ -3056,6 +3078,7 @@ impl WgpuRenderer {
     }
 
     fn acquire_surface_texture(&mut self) -> Option<wgpu::SurfaceTexture> {
+        self.surface_occlusion_retry.clear();
         if self.surface.is_none() {
             if !self.recreates_lost_surface {
                 return None;
@@ -3085,6 +3108,15 @@ impl WgpuRenderer {
             self.sync_live_resize_presentation(surface);
             surface.get_current_texture()
         };
+        crate::render_stats::count(match &texture {
+            CurrentSurfaceTexture::Success(_) => "surface: acquire success",
+            CurrentSurfaceTexture::Suboptimal(_) => "surface: acquire suboptimal",
+            CurrentSurfaceTexture::Outdated => "surface: acquire outdated",
+            CurrentSurfaceTexture::Lost => "surface: acquire lost",
+            CurrentSurfaceTexture::Timeout => "surface: acquire timeout",
+            CurrentSurfaceTexture::Occluded => "surface: acquire occluded",
+            CurrentSurfaceTexture::Validation => "surface: acquire validation",
+        });
         #[cfg(not(target_family = "wasm"))]
         if let Some(error) = pollster::block_on(error_scope.pop()) {
             log::error!("Failed to acquire window surface texture: {error}");
@@ -3111,7 +3143,8 @@ impl WgpuRenderer {
                 }
                 drop(self.surface.take());
             }
-            CurrentSurfaceTexture::Timeout | CurrentSurfaceTexture::Occluded => {}
+            CurrentSurfaceTexture::Timeout => {}
+            CurrentSurfaceTexture::Occluded => self.surface_occlusion_retry.defer(Instant::now()),
             error => {
                 // Validation can also mean the device is lost. Reconfiguring
                 // that device only repeats the failure; its callback logs why.
@@ -5423,6 +5456,7 @@ impl WgpuRenderer {
     }
 
     pub fn update_drawable_size(&mut self, size: geometry::Size<DevicePixels>) {
+        self.clear_surface_occlusion_retry();
         self.needs_full_redraw = true;
         self.surface_configuration.width = size.width.0 as u32;
         self.surface_configuration.height = size.height.0 as u32;
@@ -5517,6 +5551,14 @@ impl WgpuRenderer {
 
     pub fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
         self.atlas.clone()
+    }
+
+    pub(crate) fn inline_frame_credit(&self) -> bool {
+        self.surface_occlusion_retry.ready(Instant::now())
+    }
+
+    pub(crate) fn clear_surface_occlusion_retry(&mut self) -> bool {
+        self.surface_occlusion_retry.clear()
     }
 
     pub fn needs_full_redraw(&self) -> bool {
@@ -5618,6 +5660,40 @@ impl WgpuRenderer {
             * (self.surface_configuration.height as u64)
             * bytes_per_texel
             * image_count
+    }
+}
+
+#[cfg(test)]
+mod surface_occlusion_retry_tests {
+    use super::*;
+
+    #[test]
+    fn occluded_surface_retries_on_the_idle_tick_after_the_deadline() {
+        let mut retry = SurfaceOcclusionRetry::default();
+        let now = Instant::now();
+        let retry_at = now + OCCLUDED_SURFACE_RETRY_INTERVAL;
+
+        assert!(retry.ready(now));
+        retry.defer(now);
+        assert!(!retry.ready(now));
+        assert!(!retry.ready(retry_at - Duration::from_millis(1)));
+        assert!(retry.ready(retry_at));
+
+        retry.defer(retry_at);
+        assert!(!retry.ready(retry_at));
+        assert!(retry.ready(retry_at + OCCLUDED_SURFACE_RETRY_INTERVAL));
+    }
+
+    #[test]
+    fn revealed_surface_restores_credit_immediately() {
+        let mut retry = SurfaceOcclusionRetry::default();
+        let now = Instant::now();
+
+        assert!(!retry.clear());
+        retry.defer(now);
+        assert!(retry.clear());
+        assert!(retry.ready(now));
+        assert!(!retry.clear());
     }
 }
 

@@ -1917,6 +1917,10 @@ impl winit::application::ApplicationHandler<CrossEvent> for AppState {
                     });
             }
 
+            winit::event::WindowEvent::Occluded(false) => {
+                window.surface_revealed();
+            }
+
             winit::event::WindowEvent::Moved(_) => {
                 window
                     .0
